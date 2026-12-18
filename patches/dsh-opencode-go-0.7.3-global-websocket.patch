@@ -1,0 +1,46 @@
+diff --git a/src/host/llm/inference.ts b/src/host/llm/inference.ts
+index 14aa375..af824b8 100644
+--- a/src/host/llm/inference.ts
++++ b/src/host/llm/inference.ts
+@@ -1,6 +1,6 @@
+ import { createHash } from 'node:crypto'
+ import { ReadableStream } from 'node:stream/web'
+-import { WebSocket as UndiciSocket } from 'undici'
++import type { WebSocket as UndiciWebSocket } from 'undici'
+ import { AI, AIError, WebSocket, type StreamEvent } from '@opencode/ai'
+ import { model as chat } from '@opencode/ai/providers/openai-compatible'
+ import { model as responses } from '@opencode/ai/providers/openai/responses'
+@@ -84,7 +84,14 @@ export function connectSocket(
+ ): Promise<WebSocket.Channel> {
+   return new Promise((resolve, reject) => {
+     signal.throwIfAborted()
+-    const socket = new UndiciSocket(handshake.url, { headers: { ...handshake.headers }, dispatcher: transport.dispatcherFor(proxy) })
++    // Use the global constructor at connection time so host-level transport
++    // interceptors (for example billion-context's DSH native WebSocket hook)
++    // can route the upgrade while still receiving the proxy dispatcher.
++    const Socket = globalThis.WebSocket as unknown as new (
++      url: string,
++      init: { headers: Record<string, string>; dispatcher: unknown },
++    ) => UndiciWebSocket
++    const socket = new Socket(handshake.url, { headers: { ...handshake.headers }, dispatcher: transport.dispatcherFor(proxy) })
+     socket.binaryType = 'arraybuffer'
+     let ended = false
+     let peerCloseCode: number | undefined
+@@ -95,7 +102,7 @@ export function connectSocket(
+       endReceive?.()
+       signal.removeEventListener('abort', close)
+       reject(new Error('WebSocket handshake failed'))
+-      if (socket.readyState < UndiciSocket.CLOSING) socket.close()
++      if (socket.readyState < globalThis.WebSocket.CLOSING) socket.close()
+     }
+     signal.addEventListener('abort', close, { once: true })
+     const messages = new ReadableStream<string | Uint8Array>({
+@@ -130,7 +137,7 @@ export function connectSocket(
+     }
+     socket.addEventListener('open', () => {
+       resolve({ receive: receive(), close, send(frame) {
+-        if (socket.readyState !== UndiciSocket.OPEN) throw new Error('WebSocket not open')
++        if (socket.readyState !== globalThis.WebSocket.OPEN) throw new Error('WebSocket not open')
+         socket.send(frame)
+       } })
+     })

@@ -1,0 +1,11 @@
+{
+  "name": "dsh-bili-websocket-fix-verification",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "verify:bili": "node verification/verify-bili-dsh-ws.mjs"
+  },
+  "devDependencies": {
+    "ws": "8.23.2"
+  }
+}

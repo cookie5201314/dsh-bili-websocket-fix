@@ -1,0 +1,66 @@
+diff --git a/src/inline-ws.ts b/src/inline-ws.ts
+index cf893035e..06e1484b0 100644
+--- a/src/inline-ws.ts
++++ b/src/inline-ws.ts
+@@ -12,7 +12,7 @@
+ import http from "node:http";
+ import type { AddressInfo } from "node:net";
+ import { installWebSocketBridge } from "./ws-bridge.js";
+-import { codexResponsesCodec, responsesCodec } from "./responses-ws.js";
++import { codexResponsesCodec, dshResponsesCodec, responsesCodec } from "./responses-ws.js";
+ 
+ interface InlineWsBridge {
+     /** HTTP-shaped origin of the loopback listener ("http://127.0.0.1:PORT").
+@@ -54,7 +54,7 @@ export async function startInlineWsBridge(options: {
+         server,
+         options.dispatchHttp,
+         options.log,
+-        [responsesCodec, codexResponsesCodec],
++        [responsesCodec, codexResponsesCodec, dshResponsesCodec],
+         options.isEgressProxied,
+         options.instanceId,
+     );
+diff --git a/src/responses-ws.ts b/src/responses-ws.ts
+index ee69c89e7..154c1c9aa 100644
+--- a/src/responses-ws.ts
++++ b/src/responses-ws.ts
+@@ -1036,3 +1036,17 @@ export const codexResponsesCodec: WsBridgeCodec = {
+     allowStreamFlag: true,
+     createSession: context => new ResponsesWsSession(context),
+ };
++
++// DSH's native WebSocket intercept rewrites its OpenAI Responses socket to
++// `/bili/<upstream>/responses` and stamps the plugin-lane headers
++// (`x-bili-plugin: dsh`, `x-bili-plugin-conversation`). It uses the same
++// response.create vocabulary as the other Responses lanes, but strips the
++// HTTP-only `stream` flag before sending, so this codec must leave
++// allowStreamFlag off and claim only on the explicit dsh marker.
++export const dshResponsesCodec: WsBridgeCodec = {
++    name: "dsh-responses-ws",
++    pluginMarker: "dsh",
++    conversationHeader: "x-bili-plugin-conversation",
++    matchUpgrade: url => /^\/bili\/(https?:\/\/.*\/responses(?:\?.*)?)$/.exec(url ?? "")?.[1],
++    createSession: context => new ResponsesWsSession(context),
++};
+diff --git a/src/server.ts b/src/server.ts
+index df4e6a50a..7ca17b274 100644
+--- a/src/server.ts
++++ b/src/server.ts
+@@ -162,7 +162,7 @@ import {
+ import { BILI_HOP_HEADER, anthropicBetaContextWindow, capRegistryWindowByStandard, expandedContextSuffixWindow, LAUNCHER_MODEL_WINDOWS, LAUNCHER_MODEL_MAX_OUTPUTS, launcherContextWindow, launcherMaxOutput, parseLauncherModelWindows, windowSourceLogged } from "./server/context-window.js";
+ import { connectionNamedHeaders, NO_IDENTITY_MESSAGE, stripRemoteCompactionBetaFeature, UPSTREAM_HOP_HEADERS } from "./server/headers.js";
+ import { installWebSocketBridge } from "./ws-bridge.js";
+-import { codexResponsesCodec, responsesCodec } from "./responses-ws.js";
++import { codexResponsesCodec, dshResponsesCodec, responsesCodec } from "./responses-ws.js";
+ import { demoteGate, hasLeakedBiliToolsOnly, isSideRequest, outputBudgetField, resolveSideLane, restoreOutputBudget, SIDE_REQUEST_MAX_TOKENS, sideRequestGuard, stripLeakedBiliTools } from "./server/side-request.js";
+ import { DSH_COMPACTION_SHAPE_MSGS, dshCompactionRefusal, isDshCompactionCall } from "./server/dsh-compaction-guard.js";
+ import { clampOutgoingOutput, countSystemAndToolsTokens, emergencyNudge, estimateInputTokens, estimateWireOverhead, projectThinkingMass, readOutputBudget } from "./server/budget.js";
+@@ -929,7 +929,7 @@ export async function startServer(opts: ProxyOptions): Promise<http.Server> {
+     // Generic WebSocket bridge: protocol codecs claim upgrades here (#1467
+     // phase-2 shell); the Responses codec is the first (and currently only)
+     // entry. Unclaimed upgrades still fall through to the 426 contract below.
+-    const wsUpgrade = installWebSocketBridge(server, dispatch, log, [responsesCodec, codexResponsesCodec], (url) => resolveProxyDecision(opts.routes, opts.proxy, url, opts.proxyFallback).proxy !== undefined, instanceId);
++    const wsUpgrade = installWebSocketBridge(server, dispatch, log, [responsesCodec, codexResponsesCodec, dshResponsesCodec], (url) => resolveProxyDecision(opts.routes, opts.proxy, url, opts.proxyFallback).proxy !== undefined, instanceId);
+     // Unclaimed upgrades retain the immediate HTTP fallback contract.
+     // An explicit 'upgrade' listener is
+     // required: without one Node's behavior is version-dependent (some
